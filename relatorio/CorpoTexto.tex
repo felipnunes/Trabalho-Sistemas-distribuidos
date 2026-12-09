@@ -139,6 +139,13 @@ Na Figura~\ref{fig:app-workers} aparecem as janelas dos workers no mesmo instant
 
 Com o processamento em andamento, a janela do \texttt{worker-1}, que era o líder, foi fechada. O nó efêmero dele em \texttt{/matriculas/eleicao} sumiu junto com a sessão, o \texttt{worker-2}, que observava esse nó, foi notificado e assumiu a liderança (Figura~\ref{fig:app-falha}a). Os pedidos que ainda estavam na fila continuaram sendo processados pelos dois workers restantes.
 
+Nesta execução, o \texttt{worker-1} já tinha terminado o seu pedido quando foi fechado. Se ele tivesse caído no meio de um pedido, o código também trataria o caso, sem perder nem duplicar inscrições:
+\begin{itemize}
+  \item a reserva do pedido em \texttt{/matriculas/processando} e o nó de lock da disciplina são efêmeros, então somem quando a sessão do worker expira (cerca de 4~s depois da queda);
+  \item o pedido só é apagado de \texttt{/matriculas/fila} depois de concluído, então continua lá. Como os workers livres voltam a olhar a fila a cada segundo, o próximo consegue reservá-lo e o processa de novo;
+  \item antes de inscrever o aluno, o worker confere, com o lock da disciplina, se o aluno já está entre os candidatos. Assim, as disciplinas que o worker que caiu já tinha registrado não são inscritas duas vezes.
+\end{itemize}
+
 No encerramento, a barreira passou a contar só os workers vivos: com dois workers ativos, ela foi liberada com duas chegadas (Figura~\ref{fig:app-falha}b).
 
 \begin{figure}[htbp]\centering
