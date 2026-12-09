@@ -93,17 +93,40 @@ Os processos são independentes e se comunicam só pelo ZooKeeper:
 
 \section{Como executar}
 
-Requisitos: Java 17 ou superior, Maven e o ZooKeeper 3.9.7. Conforme pedido para a apresentação, o servidor fica em uma máquina Windows no caminho \texttt{ZK="C:\textbackslash temp\textbackslash apache-zookeeper-3.9.7-bin"}, respondendo em \texttt{127.0.0.1:2181}.
+Requisitos: um JDK 17 ou mais novo (com o \texttt{javac}) e o ZooKeeper 3.9.7. Conforme pedido para a apresentação, o servidor fica em uma máquina Windows no caminho \texttt{ZK="C:\textbackslash temp\textbackslash apache-zookeeper-3.9.7-bin"}, respondendo em \texttt{127.0.0.1:2181}.
+
+\subsection{Com os scripts da pasta \texttt{demo}}
+
+Esta é a forma usada na demonstração. Ela segue o padrão dos exemplos das aulas práticas: a variável \texttt{ZK} aponta para a instalação do ZooKeeper, o código é compilado com \texttt{javac -cp "\%ZK\%\textbackslash lib\textbackslash *"} e cada processo roda com \texttt{java -cp}, sem precisar de outras ferramentas. A variável \texttt{ZK} fica no arquivo \texttt{demo\textbackslash config.bat}, já com o caminho acima.
+
+Na pasta \texttt{sistema-matriculas-ufabc\textbackslash demo}, os scripts são executados em ordem, com um duplo clique:
 
 \begin{enumerate}
-  \item Iniciar o servidor: \texttt{C:\textbackslash temp\textbackslash apache-zookeeper-3.9.7-bin\textbackslash bin\textbackslash zkServer.cmd} (se necessário, definir antes a variável \texttt{JAVA\_HOME}).
-  \item Na pasta \texttt{sistema-matriculas-ufabc}, compilar: \texttt{mvn clean compile}.
+  \item \texttt{1-ligar-zookeeper}: inicia o servidor ZooKeeper. A janela fica aberta até o fim.
+  \item \texttt{2-preparar-sistema}: compila o projeto, cadastra os alunos e limpa a simulação anterior.
+  \item \texttt{3-iniciar-workers}: abre os três workers, que entram na eleição de líder.
+  \item \texttt{4-abrir-matriculas}: o administrador abre o período.
+  \item \texttt{5-enviar-5-pedidos}: cinco alunos enviam pedidos ao mesmo tempo.
+  \item \texttt{6-ver-zookeeper} (opcional): mostra os nós de coordenação durante o processamento.
+  \item \texttt{7-encerrar-matriculas}: encerra o período; os workers chegam à barreira e o líder publica o resultado.
+\end{enumerate}
+
+Para testar a falha do líder, basta fechar a janela do worker líder entre os passos 5 e 7. O script \texttt{8-ver-classificacao} mostra a classificação a qualquer momento.
+
+\subsection{Com Maven}
+
+O projeto também tem um \texttt{pom.xml} e os scripts originais na pasta \texttt{sistema-matriculas-ufabc}, que usam o Maven. Nesse caso, com o ZooKeeper já ligado:
+
+\begin{enumerate}
+  \item Compilar: \texttt{mvn clean compile}.
   \item Cadastrar os alunos (só na primeira vez):\\ \texttt{mvn -q exec:java -Dexec.mainClass=br.edu.ufabc.CadastroAlunos}.
   \item Iniciar os três workers: \texttt{testSimultaneasInicializacoesProcessadores.bat}.
   \item Abrir o período: \texttt{statusMatricula.bat}, opção 2.
   \item Enviar pedidos com \texttt{solicitacaoAluno.bat} (por exemplo, RA \texttt{1} e disciplinas \texttt{CALC101,SD101}) ou disparar cinco pedidos de uma vez com \texttt{testSimultaneasSolicitacoesMatricula.bat}.
-  \item Encerrar o período: \texttt{statusMatricula.bat}, opção 3. O líder publica o resultado.
+  \item Encerrar o período: \texttt{statusMatricula.bat}, opção 3.
 \end{enumerate}
+
+Essa forma precisa do Maven instalado e de acesso à internet na primeira execução, para baixar a biblioteca do ZooKeeper. Os menus do \texttt{solicitacaoAluno.bat} permitem também consultar a posição e cancelar uma inscrição.
 
 \section{Testes}\label{sec:testes}
 
