@@ -80,18 +80,22 @@ public class ControleDisciplinas {
             String codigo = disciplina.getCodigo();
             String caminho = PAI + "/" + codigo;
 
+            String capacidade = String.valueOf(disciplina.getVagas());
+
+            // O nó da disciplina precisa existir antes dos filhos.
+            if (zk.exists(caminho, false) == null) {
+                try {
+                    zk.create(caminho,
+                        capacidade.getBytes(StandardCharsets.UTF_8),
+                        ZooDefs.Ids.OPEN_ACL_UNSAFE,
+                        CreateMode.PERSISTENT);
+                } catch (KeeperException.NodeExistsException e) {
+                }
+            }
+
             criarNo(caminho + "/alunos");
             criarNo(caminho + "/candidatos");
             criarNo(LOCKS + "/" + codigo);
-
-            String capacidade = String.valueOf(disciplina.getVagas());
-
-            if (zk.exists(caminho, false) == null) {
-                zk.create(caminho,
-                    capacidade.getBytes(StandardCharsets.UTF_8),
-                    ZooDefs.Ids.OPEN_ACL_UNSAFE,
-                    CreateMode.PERSISTENT);
-            }
 
             String atual = new String(
                 zk.getData(caminho, false, null),

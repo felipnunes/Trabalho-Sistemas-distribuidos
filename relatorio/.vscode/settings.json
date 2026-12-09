@@ -1,0 +1,59 @@
+{
+  // Compilação do trabalho com o LaTeX Workshop: salvar qualquer .tex (ou .bib) recompila o CorpoTexto.tex.
+  // Receita padrão: Tectonic (Insetos\\ferramentas\\tectonic\\tectonic.exe). As receitas com pdflatex usam o MiKTeX, se ele for instalado.
+  "latex-workshop.latex.tools": [
+    {
+      // Tectonic: compilador de um arquivo só, sem instalação (fica em Insetos\ferramentas\tectonic).
+      // Baixa sozinho os pacotes na primeira vez e roda o bibtex automaticamente.
+      "name": "tectonic",
+      "command": "D:\\Mestrado\\Insetos\\ferramentas\\tectonic\\tectonic.exe",
+      "args": ["-X", "compile", "%DOC_EXT%", "--synctex", "--keep-logs", "--keep-intermediates"]
+    },
+    {
+      "name": "pdflatex",
+      "command": "cmd",
+      "args": ["/d", "/c", ".vscode\\tex.cmd", "pdflatex", "-synctex=1", "-interaction=nonstopmode", "-file-line-error", "%DOC%"]
+    },
+    {
+      "name": "bibtex",
+      "command": "cmd",
+      "args": ["/d", "/c", ".vscode\\tex.cmd", "bibtex", "%DOCFILE%"]
+    }
+  ],
+  "latex-workshop.latex.recipes": [
+    {
+      "name": "Tectonic (padrão: não precisa de MiKTeX)",
+      "tools": ["tectonic"]
+    },
+    {
+      "name": "pdflatex ➞ bibtex ➞ pdflatex × 2 (completo)",
+      "tools": ["pdflatex", "bibtex", "pdflatex", "pdflatex"]
+    },
+    {
+      "name": "pdflatex (rápido, sem atualizar a bibliografia)",
+      "tools": ["pdflatex"]
+    }
+  ],
+  "latex-workshop.latex.recipe.default": "first",
+
+  // Arquivo principal: sempre o CorpoTexto.tex (o cabecalho.tex é incluído por ele)
+  "latex-workshop.latex.search.rootFiles.include": ["CorpoTexto.tex"],
+  "latex-workshop.latex.rootFile.useSubFile": false,
+  "latex-workshop.latex.rootFile.doNotPrompt": true,
+
+  // Compila ao salvar
+  "latex-workshop.latex.autoBuild.run": "onSave",
+  "latex-workshop.latex.watch.files.ignore": ["**/*.pdf"],
+
+  // PDF numa aba ao lado; Ctrl+clique no PDF leva à linha do .tex (SyncTeX)
+  "latex-workshop.view.pdf.viewer": "tab",
+  "latex-workshop.synctex.afterBuild.enabled": true,
+
+  // Arquivos auxiliares: limpa só quando a compilação falha, para tentar de novo do zero
+  "latex-workshop.latex.autoClean.run": "onFailed",
+  "latex-workshop.latex.clean.fileTypes": ["*.aux", "*.bbl", "*.blg", "*.idx", "*.ind", "*.lof", "*.lot", "*.out", "*.toc", "*.fls", "*.log", "*.synctex.gz"],
+
+  "files.encoding": "utf8",
+  "[latex]": { "editor.wordWrap": "on" },
+  "[bibtex]": { "editor.wordWrap": "on" }
+}

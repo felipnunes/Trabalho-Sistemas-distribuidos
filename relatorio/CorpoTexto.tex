@@ -1,0 +1,324 @@
+\documentclass[a4paper,12pt]{article}
+\input{cabecalho}
+\bibliographystyle{plain}
+
+% Capturas de tela feitas pelo grupo (recortadas). Os prints completos estão em imagens/originais.
+\graphicspath{{imagens/}}
+% \captura[largura]{arquivo}{legenda}
+\newcommand{\captura}[3][0.85]{%
+  \begin{figure}[htbp]\centering
+  \includegraphics[width=#1\linewidth]{#2}
+  \caption{#3}\label{fig:#2}
+  \end{figure}}
+
+\begin{document}
+
+%Remove numeração da página atual
+\thispagestyle{empty}
+
+% Cabeçalho
+\begin{tabular}[l]{ll}
+\multirow{5}*{\includegraphics[width=50pt]{logo.png}} &
+\textbf{\resizebox{!}{0.3cm}{Universidade Federal do ABC}}\\&
+\textbf{\resizebox{!}{0.25cm}{Av. dos Estados, 5001, Santa Terezinha, Santo André/SP, CEP 09210-580}}\\
+\end{tabular}
+
+\vspace*{5cm}
+
+Projeto Final da disciplina MCTA025 -- Sistemas Distribuídos
+
+\vspace{2cm}
+
+\noindent\textbf{Integrantes:}
+
+\begin{itemize}
+  \item Felipe Nunes Carbone de Carvalho -- RA \pendentetexto{preencher}
+  \item Matheus Assis Gussiardi -- RA 11202021758
+  \item \pendentetexto{Nome -- RA}
+\end{itemize}
+
+\vspace{0.5cm}
+
+\noindent\textbf{Professor:} Gustavo Sousa Pavani
+
+\vspace{0.5cm}
+
+\noindent\textbf{Título do trabalho:} Sistema Distribuído de Matrículas com ZooKeeper
+
+\vspace{0.5cm}
+
+\noindent\textbf{Data:} \today
+
+\newpage
+
+\tableofcontents
+
+\newpage
+
+% ================================================================ Texto
+\section{Introdução}
+
+O objetivo do projeto é criar uma aplicação distribuída que use as quatro primitivas de coordenação vistas nas aulas práticas, implementadas com o Apache ZooKeeper 3.9.7: fila (\emph{queue}), trava (\emph{lock}), barreira (\emph{barrier}) e eleição de líder (\emph{leader election}) \cite{zkrecipes}.
+
+A aplicação escolhida simula a matrícula em disciplinas da UFABC. Os alunos pedem vagas, vários processos \emph{workers} processam os pedidos ao mesmo tempo e, no fim do período, um worker eleito como líder publica a classificação final. O código está em Java e foi feito com base nos exemplos das aulas.
+
+O relatório está dividido em duas partes. As Seções~\ref{sec:app} a~\ref{sec:testes} apresentam a aplicação, como executá-la e o seu funcionamento. A Seção~\ref{sec:roteiros} traz as respostas dos roteiros das Aulas Práticas 3, 4 e 5, com as capturas de tela feitas pelo grupo no laboratório.
+
+\section{A aplicação}\label{sec:app}
+
+\subsection{Funcionamento}
+
+Cada aluno tem um RA e um coeficiente de rendimento (CR) fixo, e cada disciplina tem um número de vagas. Os dados ficam em dois arquivos de texto: 5 alunos (CR de 2.5 a 3.8) e 3 disciplinas (\texttt{CALC101} com 2 vagas, \texttt{PROG101} com 3 e \texttt{SD101} com 1).
+
+O aluno pode pedir uma ou mais disciplinas, consultar sua posição e cancelar uma inscrição. A classificação de cada disciplina é feita pelo CR, do maior para o menor; em caso de empate, vale a ordem de chegada do pedido. Quem fica dentro do número de vagas está matriculado, e os demais ficam na lista de espera.
+
+O período de matrícula tem três estados, controlados pelo administrador: \texttt{AGUARDANDO}, \texttt{ABERTO} (aceita pedidos e cancelamentos) e \texttt{ENCERRANDO} (não aceita mais nada, e os workers terminam o que falta).
+
+Os processos são independentes e se comunicam só pelo ZooKeeper:
+\begin{itemize}
+  \item \textbf{Workers} (\texttt{WorkerMatricula}): consomem a fila de pedidos e inscrevem os alunos. Todos participam da eleição de líder.
+  \item \textbf{Aluno} (\texttt{solicitacaoAluno.bat}): envia pedidos, consulta e cancela.
+  \item \textbf{Administrador} (\texttt{statusMatricula.bat}): abre e encerra o período, lista a classificação e reinicia a simulação.
+\end{itemize}
+
+\subsection{Uso das primitivas}
+
+\textbf{Fila.} Cada pedido vira um nó persistente sequencial em \texttt{/matriculas/fila} (por exemplo, \texttt{pedido-0000000003} com o conteúdo \texttt{4;SD101,PROG101}). Para pegar um pedido, o worker cria um nó \emph{efêmero} com o mesmo nome em \texttt{/matriculas/processando}, e só apaga o pedido da fila depois de processá-lo. Se o worker cair no meio, o nó efêmero some e outro worker retoma o pedido. O número sequencial do pedido é usado como desempate na classificação.
+
+\textbf{Lock.} Há um lock por disciplina em \texttt{/matriculas/locks/<código>}, igual ao da Aula Prática 4: cada worker cria um nó efêmero sequencial, quem tem o menor número detém o lock e os outros observam o nó anterior. Assim, dois workers nunca alteram a classificação da mesma disciplina ao mesmo tempo, mas disciplinas diferentes são processadas em paralelo. Com o lock, o worker verifica se o aluno já está inscrito antes de inscrevê-lo, o que evita inscrições duplicadas quando um pedido é reprocessado. Para a concorrência ficar visível na demonstração, o worker espera 15 segundos com o lock.
+
+\textbf{Eleição de líder.} Os workers criam nós efêmeros sequenciais em \texttt{/matriculas/eleicao}, e o de menor número é o líder, como na Aula Prática 5. Cada worker observa o nó anterior ao seu; se o líder cair, o próximo assume. O líder processa pedidos normalmente e, no encerramento, publica a classificação final.
+
+\textbf{Barreira.} Ao encerrar o período, cada worker termina a fila e cria um nó em \texttt{/matriculas/barreira-encerramento}. O líder só publica quando todos os workers ainda vivos (os que estão na eleição) chegaram, e então cria o nó \texttt{liberada} para que todos terminem. Como a barreira conta só os workers vivos, a queda de um worker não a trava.
+
+\section{Como executar}
+
+Requisitos: Java 17 ou superior, Maven e o ZooKeeper 3.9.7. Conforme pedido para a apresentação, o servidor fica em uma máquina Windows no caminho \texttt{ZK="C:\textbackslash temp\textbackslash apache-zookeeper-3.9.7-bin"}, respondendo em \texttt{127.0.0.1:2181}.
+
+\begin{enumerate}
+  \item Iniciar o servidor: \texttt{C:\textbackslash temp\textbackslash apache-zookeeper-3.9.7-bin\textbackslash bin\textbackslash zkServer.cmd} (se necessário, definir antes a variável \texttt{JAVA\_HOME}).
+  \item Na pasta \texttt{sistema-matriculas-ufabc}, compilar: \texttt{mvn clean compile}.
+  \item Cadastrar os alunos (só na primeira vez):\\ \texttt{mvn -q exec:java -Dexec.mainClass=br.edu.ufabc.CadastroAlunos}.
+  \item Iniciar os três workers: \texttt{testSimultaneasInicializacoesProcessadores.bat}.
+  \item Abrir o período: \texttt{statusMatricula.bat}, opção 2.
+  \item Enviar pedidos com \texttt{solicitacaoAluno.bat} (por exemplo, RA \texttt{1} e disciplinas \texttt{CALC101,SD101}) ou disparar cinco pedidos de uma vez com \texttt{testSimultaneasSolicitacoesMatricula.bat}.
+  \item Encerrar o período: \texttt{statusMatricula.bat}, opção 3. O líder publica o resultado.
+\end{enumerate}
+
+\section{Testes}\label{sec:testes}
+
+\pendente{Tirar os prints da aplicação rodando no Windows, salvar em \texttt{imagens/} e trocar cada quadro amarelo abaixo por \texttt{\textbackslash captura\{arquivo\}\{legenda\}}.}
+
+\subsection{Funcionamento normal}
+
+Com três workers no ar, cinco alunos enviaram pedidos ao mesmo tempo. Cada worker reservou um pedido em \texttt{/matriculas/processando} e, quando dois deles precisaram da mesma disciplina, um ficou esperando o lock enquanto o outro inscrevia o aluno.
+
+\figurapendente{Workers processando pedidos em paralelo.}{Janelas dos três workers e do \texttt{zkCli} com \texttt{ls /matriculas/processando} e \texttt{ls /matriculas/locks/CALC101}.}{fig:app-workers}
+
+Ao encerrar o período, todos os workers chegaram à barreira e o líder publicou a classificação de cada disciplina, com os matriculados e a lista de espera. Depois disso, novos pedidos e cancelamentos foram recusados.
+
+\figurapendente{Encerramento: barreira e publicação do resultado pelo líder.}{Janela do líder mostrando a barreira completa e a classificação final.}{fig:app-resultado}
+
+\subsection{Falha do líder}
+
+Com os workers processando, o líder foi encerrado no meio de um pedido. O lock e a reserva do pedido sumiram junto com a sessão dele, outro worker assumiu a liderança e o pedido foi retomado por quem estava vivo. No encerramento, a barreira contou só os workers restantes.
+
+\figurapendente{Queda do líder e troca de liderança.}{Janelas dos workers restantes mostrando a nova liderança e o pedido retomado.}{fig:app-falha}
+
+\FloatBarrier
+
+% ================================================================ Roteiros
+\section{Respostas dos roteiros}\label{sec:roteiros}
+
+As Aulas 3 e 4 foram feitas no Windows e a Aula 5 no Linux, no laboratório da UFABC. As capturas foram recortadas para mostrar só as linhas que interessam; os prints completos estão na pasta \texttt{imagens/originais} do projeto.
+
+\subsection{Aula Prática 3 -- Comandos básicos do ZooKeeper}
+
+\subsubsection{Znodes efêmeros e persistentes}
+
+Primeiro foram criados dois nós persistentes, \texttt{/mcta025} e \texttt{/mcta025/ex1}, e um nó efêmero, \texttt{/mcta025/ex1/ephemeral}. Listando os filhos com \texttt{ls}, os três aparecem normalmente (Figura~\ref{fig:a3_ex1_criacao}).
+
+\captura{a3_ex1_criacao}{Criação dos znodes e listagem dos filhos (itens 1.2 a 1.6).}
+
+A diferença aparece ao sair com \texttt{quit} e abrir o \texttt{zkCli} de novo (Figura~\ref{fig:a3_ex1_novasessao}): \texttt{/mcta025/ex1} continua lá, mas está vazio. O nó efêmero pertence à sessão que o criou e é apagado quando ela termina, enquanto os nós persistentes só somem se alguém os apagar.
+
+No item 1.8, a ideia era criar um filho dentro de um nó efêmero. Isso não é permitido: por definição, nós efêmeros só podem ser folhas, e o servidor responde \texttt{Ephemerals cannot have children}. Na nossa captura, o comando foi digitado com um espaço depois da barra (\texttt{ephemeral1/ child}), então a mensagem que apareceu foi outra (\texttt{Path must not end with / character}), mas a criação também não aconteceu.
+
+\captura{a3_ex1_novasessao}{Nova sessão: o nó efêmero sumiu (1.7) e a tentativa de criar um filho dele (1.8).}
+
+\subsubsection{Sufixo sequencial}
+
+A Figura~\ref{fig:a3_ex2_sequenciais} mostra todo o exercício 2 em sequência. Com \texttt{create -s}, o ZooKeeper acrescenta ao nome um sufixo de \textbf{10 dígitos}: os cinco primeiros filhos viraram \texttt{child0000000000} até \texttt{child0000000004}.
+
+Alguns pontos que dá para ver na captura:
+\begin{itemize}
+  \item \textbf{Sequencial efêmero (2.3):} o nó criado com \texttt{-s -e} recebeu o próximo número da mesma sequência (\texttt{child0000000006}). A única diferença é que ele vai sumir quando a sessão acabar.
+  \item \textbf{Remoção (2.4 e 2.5):} depois de apagar \texttt{child0000000001}, o próximo nó recebeu o número 7. A numeração nunca volta para preencher números apagados.
+  \item \textbf{Outro prefixo (2.6):} com o prefixo \texttt{son}, a contagem continuou (\texttt{son0000000008}). O contador pertence ao nó pai, e não ao prefixo, então a ordem entre todos os filhos de \texttt{/mcta025/ex2} continua garantida.
+  \item \textbf{Outro pai (2.7):} em \texttt{/mcta025}, o primeiro nó sequencial foi \texttt{son0000000002}. Esse contador não tem relação com o de \texttt{ex2}; ele começou em 2 porque \texttt{/mcta025} já tinha dois filhos (\texttt{ex1} e \texttt{ex2}).
+\end{itemize}
+
+\captura{a3_ex2_sequenciais}{Criação de znodes sequenciais (itens 2.1 a 2.7).}
+
+\FloatBarrier
+\subsubsection{Watches}
+
+Neste exercício foram usados dois clientes ao mesmo tempo: o Cliente 1 instala os watches e o Cliente 2 faz as alterações. A Figura~\ref{fig:a3_ex3} mostra os comandos do Cliente 2 e as notificações que chegaram ao Cliente 1.
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a3_ex3_cliente2}
+    \caption{Cliente 2: alterações em \texttt{/mcta025/ex3}.}
+  \end{subfigure}\\[6pt]
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a3_ex3_cliente1a}
+    \caption{Cliente 1: watches instalados e notificações dos itens 3.3 a 3.8.}
+  \end{subfigure}\\[6pt]
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a3_ex3_cliente1b}
+    \caption{Cliente 1: notificações do item 3.9.}
+  \end{subfigure}
+  \caption{Exercício de watches com dois clientes.}\label{fig:a3_ex3}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{3.4 e 3.5 -- O watch dispara uma vez só.} O Cliente 1 fez \texttt{get -w /mcta025/ex3}, que observa o \emph{conteúdo} do nó. Quando o Cliente 2 mudou o dado para \texttt{newData}, o Cliente 1 recebeu \texttt{NodeDataChanged}. No segundo \texttt{set} (\texttt{newData2}) nada chegou: depois de disparar, o watch expira e precisa ser registrado de novo.
+  \item \textbf{3.6 -- Watch de filhos.} Com \texttt{ls -w}, o watch observa a lista de filhos. Quando o Cliente 2 criou \texttt{/mcta025/ex3/child}, chegou \texttt{NodeChildrenChanged}.
+  \item \textbf{3.7 -- Cada watch observa um tipo de evento.} Com um watch de dados (\texttt{get -w}) em \texttt{ex3}, a criação de \texttt{child2} não gerou notificação nenhuma. O dado de \texttt{ex3} não mudou, só a sua lista de filhos, e um watch de dados não enxerga isso.
+  \item \textbf{3.8 -- Watches não são recursivos.} Com watches de filhos em \texttt{ex3} e em \texttt{ex3/child}, criar \texttt{child3} disparou o watch de \texttt{ex3}, e criar \texttt{child/son1} disparou o de \texttt{child}. Cada watch só vê os filhos diretos do seu próprio nó.
+  \item \textbf{3.9 -- Uma remoção, duas notificações.} Com um watch de dados em \texttt{ex3/child2} e um watch de filhos em \texttt{ex3}, apagar \texttt{child2} disparou os dois: \texttt{NodeDeleted} no próprio nó e \texttt{NodeChildrenChanged} no pai. Isso mostra que o znode funciona ao mesmo tempo como um arquivo (tem dados) e como um diretório (tem filhos).
+\end{itemize}
+
+\FloatBarrier
+\subsubsection{ZooKeeper Java Example}
+
+O exemplo \texttt{Executor} fica observando o nó \texttt{/mcta025/ex4}. Sempre que ele muda, o programa grava o dado em \texttt{out.txt} e controla um processo filho. Os comandos foram feitos em uma CLI e as reações apareceram na janela do Executor (Figura~\ref{fig:a3_ex4}):
+
+\begin{itemize}
+  \item \textbf{Criar o nó (4.2):} o Executor gravou \texttt{aData} no arquivo e iniciou o programa (\texttt{Starting child}). O nó \texttt{/mcta025/ex4aData} que aparece na CLI foi criado por engano, por falta de um espaço no primeiro comando.
+  \item \textbf{Mudar o valor (4.3):} o Executor parou o programa (\texttt{Stopping child}), gravou \texttt{newData} e o iniciou de novo.
+  \item \textbf{Apagar o nó (4.4):} o Executor encerrou o programa (\texttt{Killing process}).
+\end{itemize}
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a3_ex4_cli}
+    \caption{CLI: criação, alteração e remoção de \texttt{/mcta025/ex4}.}
+  \end{subfigure}\\[6pt]
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a3_ex4_executor}
+    \caption{Executor: reação a cada comando.}
+  \end{subfigure}
+  \caption{ZooKeeper Java Example (itens 4.1 a 4.4).}\label{fig:a3_ex4}
+\end{figure}
+
+\FloatBarrier
+\subsection{Aula Prática 4 -- Barreira, fila e lock}
+
+Para rodar os exemplos no Windows, foi preciso definir o \texttt{JAVA\_HOME} (por exemplo, \texttt{set JAVA\_HOME="C:\textbackslash Program Files\textbackslash Java\textbackslash jdk-23"}) e ajustar em cada script a variável \texttt{ZK} com o caminho do ZooKeeper. Os exemplos seguem o tutorial oficial de barreiras e filas \cite{zktutorial}.
+
+\subsubsection{Barreira}
+
+A variável \texttt{SIZE} do \texttt{run\_barrier} é o número de processos que a barreira espera antes de liberar a entrada; nos testes foi usado \texttt{SIZE=2}.
+
+Na primeira execução, o processo cria o seu nó em \texttt{/b1} e fica parado, porque só ele chegou. Ao rodar o script pela segunda vez, o segundo processo também cria o seu nó, a barreira passa a ter 2 participantes e os dois entram (\texttt{Entered barrier: 2}), trabalham por um tempo e saem (\texttt{Left barrier}). No \texttt{zkCli} dá para acompanhar os nós em \texttt{/b1} aparecendo (Figura~\ref{fig:a4_barreira}) e, depois da saída, a pasta volta a ficar vazia.
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a4_barreira}
+    \caption{Processo entrando e saindo da barreira.}
+  \end{subfigure}\\[6pt]
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a4_barreira_cli}
+    \caption{\texttt{zkCli}: um nó em \texttt{/b1} e depois os dois.}
+  \end{subfigure}
+  \caption{Barreira com \texttt{SIZE=2}.}\label{fig:a4_barreira}
+\end{figure}
+
+\subsubsection{Fila}
+
+No \texttt{run\_queue\_producer}, \texttt{SIZE} é a quantidade de elementos que o produtor coloca na fila; no \texttt{run\_queue\_consumer}, é a quantidade que o consumidor retira.
+
+Rodando o consumidor primeiro, ele não encontra nada e espera (\texttt{Going to wait}). Assim que o produtor envia os dois elementos, o consumidor os retira na mesma ordem em que entraram (itens 10 e 11). Invertendo a ordem, o produtor termina sozinho e os elementos ficam guardados em \texttt{/app3} até o consumidor rodar (Figura~\ref{fig:a4_fila}).
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a4_fila_consumidor}
+    \caption{Consumidor executado primeiro: espera e consome os elementos.}
+  \end{subfigure}\\[6pt]
+  \begin{subfigure}{0.85\linewidth}\centering
+    \includegraphics[width=\linewidth]{a4_fila_cli}
+    \caption{Produtor executado primeiro: elementos aguardando em \texttt{/app3}.}
+  \end{subfigure}
+  \caption{Fila produtor/consumidor.}\label{fig:a4_fila}
+\end{figure}
+
+\FloatBarrier
+\subsubsection{Lock}
+
+A variável \texttt{WAIT} do \texttt{run\_lock} é o tempo, em milissegundos, que o processo fica com o lock antes de liberá-lo.
+
+Com várias instâncias rodando, cada uma cria um nó sequencial em \texttt{/lock} e só pega o lock quem tem o menor número. As outras não ficam consultando o servidor o tempo todo: cada uma observa apenas o nó imediatamente anterior ao seu. Na Figura~\ref{fig:a4_lock_varias}, a instância \texttt{lock-0000000011} observa \texttt{lock-0000000010}; quando esse nó some, ela recebe a notificação, vê que agora é a menor e adquire o lock.
+
+\captura{a4_lock_varias}{Várias instâncias: o lock passa de uma para a outra, em ordem.}
+
+Ao matar uma instância intermediária, o nó efêmero dela some junto com a sessão. Na Figura~\ref{fig:a4_lock_intermediaria}, a instância \texttt{lock-0000000017} observava \texttt{lock-0000000016}, que foi encerrada. Ela recebeu a notificação, mas ainda não era a menor (\texttt{Not lowest sequence number!}), então passou a observar \texttt{lock-0000000015} e continuou esperando. Ninguém pegou o lock fora da vez.
+
+\captura[0.75]{a4_lock_intermediaria}{Instância intermediária encerrada: a seguinte passa a observar o nó anterior.}
+
+\FloatBarrier
+\subsection{Aula Prática 5 -- Eleição de líder e ensemble}
+
+\subsubsection{Eleição de líder}
+
+A eleição funciona como o lock: cada instância do \texttt{run\_leader.sh} cria um nó sequencial em \texttt{/election}, e a de menor número é o líder. O líder grava o seu identificador em \texttt{/leader}, e as outras instâncias mostram quem é o líder atual (\texttt{Current leader with id}) e observam o nó anterior ao seu. O exemplo encerra o líder depois de 10 segundos, então dá para ver a liderança passando de uma instância para a próxima.
+
+Na Figura~\ref{fig:a5_eleicao}, o \texttt{get /leader} no \texttt{zkCli} mostra o identificador mudando a cada troca (785012, depois 372692, depois 179737). Na janela de baixo, a instância \texttt{n-0000000028} esperou o fim do líder anterior (\texttt{n-0000000027}), virou líder e morreu 10 segundos depois.
+
+Ao matar uma instância intermediária (Figura~\ref{fig:a5_eleicao_intermediaria}), a instância \texttt{n-0000000040}, que observava \texttt{n-0000000039}, foi notificada e passou a observar \texttt{n-0000000038}. O processo intermediário morreu sem nunca ter sido líder, e a ordem de sucessão continuou correta: quando o líder saiu, \texttt{n-0000000040} assumiu.
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}[t]{0.49\linewidth}\centering
+    \includegraphics[width=\linewidth]{a5_eleicao}
+    \caption{Várias instâncias: o líder muda a cada 10~s.}\label{fig:a5_eleicao}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.49\linewidth}\centering
+    \includegraphics[width=\linewidth]{a5_eleicao_intermediaria}
+    \caption{Instância intermediária encerrada.}\label{fig:a5_eleicao_intermediaria}
+  \end{subfigure}
+  \caption{Eleição de líder com várias instâncias do \texttt{run\_leader.sh}.}
+\end{figure}
+
+\FloatBarrier
+\subsubsection{Ensemble}
+
+O ensemble foi montado com cinco máquinas do laboratório. O \texttt{zoo.cfg} é igual em todas, com uma linha \texttt{server.id=host:2888:3888} por máquina (Figura~\ref{fig:a5_zoocfg}), e cada uma tem no \texttt{dataDir} um arquivo \texttt{myid} com o seu identificador \cite{zkadmin}. A máquina do grupo era o servidor 2 (\texttt{172.17.14.21}).
+
+\captura[0.5]{a5_zoocfg}{Trecho do \texttt{zoo.cfg} com os cinco servidores.}
+
+\textbf{Subindo os servidores (2.3).} Ao ser iniciado, o servidor entra no estado \texttt{LOOKING} e troca votos com os outros para eleger um líder. Enquanto nem todos estão no ar, aparecem exceções \texttt{ConnectException: Conexão recusada}: o servidor tenta abrir a conexão de eleição (porta 3888) com uma máquina que ainda não está executando o ZooKeeper, e ela é negada (Figura~\ref{fig:a5_looking}). Isso é esperado e não impede a eleição, desde que a maioria esteja no ar.
+
+\captura{a5_looking}{Servidor em eleição (\texttt{LOOKING}) e exceção ao tentar conectar ao servidor 5.}
+
+Conforme os servidores foram se conectando, a eleição terminou em cerca de 200~ms e o estado mudou para \texttt{FOLLOWING}. O líder eleito foi o servidor 4 (IP de final 27), e daí em diante só o líder processa as escritas, enquanto os seguidores se sincronizam com ele (Figura~\ref{fig:a5_eleito}).
+
+\captura{a5_eleito}{Eleição concluída: o servidor 2 segue o líder em \texttt{172.17.14.27}.}
+
+Para confirmar o papel de cada servidor, foi usado o comando \texttt{srvr} pelo \texttt{nc} (\texttt{nc localhost 2181}), que abre a conexão, envia o comando e mostra a resposta. Na máquina do grupo, o resultado foi \texttt{Mode: follower} (Figura~\ref{fig:a5_srvr}).
+
+\captura[0.7]{a5_srvr}{Comando \texttt{srvr}: o servidor do grupo é seguidor.}
+
+\textbf{Derrubando o líder (2.4 e 2.5).} Quando o líder foi derrubado, os seguidores perderam a conexão com ele e fizeram uma nova eleição. Pelo critério do ZooKeeper (vence quem tem o histórico mais recente, ou seja, o maior zxid, e, em caso de empate, o maior id), o novo líder foi o servidor 5, como aparece nas notificações \texttt{n.leader:5} da Figura~\ref{fig:a5_novo_lider}. O serviço não parou, porque os servidores restantes ainda formavam um quórum, isto é, a maioria do ensemble. Quando o servidor derrubado volta, ele entra como seguidor do líder atual, e a liderança não volta para ele.
+
+\captura{a5_novo_lider}{Nova eleição após a queda do líder: o servidor 5 assume.}
+
+\FloatBarrier
+\section{Conclusão}
+
+O projeto usou as quatro primitivas do ZooKeeper em uma aplicação simples de matrícula. A fila distribui os pedidos e permite retomar os que ficaram pela metade, o lock evita conflitos na classificação, a eleição escolhe quem publica o resultado e a barreira sincroniza o encerramento.
+
+Os roteiros das aulas práticas mostraram a base de tudo isso: nós efêmeros que somem com a sessão, nós sequenciais com um contador por nó pai e watches que disparam uma única vez. São esses três recursos que permitem montar a fila, o lock, a barreira e a eleição. O ensemble, por fim, mostrou que o próprio ZooKeeper continua funcionando quando um servidor cai, desde que haja quórum.
+
+\bibliography{bibliografia}
+
+\end{document}
