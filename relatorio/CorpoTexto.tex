@@ -107,23 +107,59 @@ Requisitos: Java 17 ou superior, Maven e o ZooKeeper 3.9.7. Conforme pedido para
 
 \section{Testes}\label{sec:testes}
 
-\pendente{Tirar os prints da aplicação rodando no Windows, salvar em \texttt{imagens/} e trocar cada quadro amarelo abaixo por \texttt{\textbackslash captura\{arquivo\}\{legenda\}}.}
+As capturas desta seção são de uma execução completa no Windows, feita com os scripts da pasta \texttt{demo}: três workers, cinco pedidos enviados ao mesmo tempo, a queda do líder no meio do processamento e o encerramento do período.
 
 \subsection{Funcionamento normal}
 
-Com três workers no ar, cinco alunos enviaram pedidos ao mesmo tempo. Cada worker reservou um pedido em \texttt{/matriculas/processando} e, quando dois deles precisaram da mesma disciplina, um ficou esperando o lock enquanto o outro inscrevia o aluno.
+Ao iniciar, os três workers entraram na eleição e o \texttt{worker-1}, o primeiro a criar o seu nó, foi eleito líder. Depois da abertura do período, cinco alunos enviaram pedidos ao mesmo tempo.
 
-\figurapendente{Workers processando pedidos em paralelo.}{Janelas dos três workers e do \texttt{zkCli} com \texttt{ls /matriculas/processando} e \texttt{ls /matriculas/locks/CALC101}.}{fig:app-workers}
+A Figura~\ref{fig:app_zk} mostra o estado do ZooKeeper nesse momento. Os cinco pedidos estão em \texttt{/matriculas/fila}, e três deles estão reservados em \texttt{/matriculas/processando}, um para cada worker. Em \texttt{/matriculas/locks/CALC101} há dois nós: um worker está inscrevendo um aluno em Cálculo e o outro espera a sua vez. Ao mesmo tempo, o lock de \texttt{PROG101} está com um terceiro worker, ou seja, disciplinas diferentes são processadas em paralelo.
 
-Ao encerrar o período, todos os workers chegaram à barreira e o líder publicou a classificação de cada disciplina, com os matriculados e a lista de espera. Depois disso, novos pedidos e cancelamentos foram recusados.
+\captura[0.8]{app_zk}{Nós de coordenação no ZooKeeper durante o processamento.}
 
-\figurapendente{Encerramento: barreira e publicação do resultado pelo líder.}{Janela do líder mostrando a barreira completa e a classificação final.}{fig:app-resultado}
+Na Figura~\ref{fig:app-workers} aparecem as janelas dos workers no mesmo instante. Cada um pegou um pedido diferente da fila e segura o lock da disciplina por 15 segundos enquanto inscreve o aluno.
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}[t]{0.32\linewidth}\centering
+    \includegraphics[width=\linewidth]{app_w1}
+    \caption{\texttt{worker-1}, eleito líder.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.32\linewidth}\centering
+    \includegraphics[width=\linewidth]{app_w2}
+    \caption{\texttt{worker-2}.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.32\linewidth}\centering
+    \includegraphics[width=\linewidth]{app_w3}
+    \caption{\texttt{worker-3}.}
+  \end{subfigure}
+  \caption{Os três workers processando pedidos ao mesmo tempo.}\label{fig:app-workers}
+\end{figure}
 
 \subsection{Falha do líder}
 
-Com os workers processando, o líder foi encerrado no meio de um pedido. O lock e a reserva do pedido sumiram junto com a sessão dele, outro worker assumiu a liderança e o pedido foi retomado por quem estava vivo. No encerramento, a barreira contou só os workers restantes.
+Com o processamento em andamento, a janela do \texttt{worker-1}, que era o líder, foi fechada. O nó efêmero dele em \texttt{/matriculas/eleicao} sumiu junto com a sessão, o \texttt{worker-2}, que observava esse nó, foi notificado e assumiu a liderança (Figura~\ref{fig:app-falha}a). Os pedidos que ainda estavam na fila continuaram sendo processados pelos dois workers restantes.
 
-\figurapendente{Queda do líder e troca de liderança.}{Janelas dos workers restantes mostrando a nova liderança e o pedido retomado.}{fig:app-falha}
+No encerramento, a barreira passou a contar só os workers vivos: com dois workers ativos, ela foi liberada com duas chegadas (Figura~\ref{fig:app-falha}b).
+
+\begin{figure}[htbp]\centering
+  \begin{subfigure}[t]{0.48\linewidth}\centering
+    \includegraphics[width=\linewidth]{app_falha_lider}
+    \caption{\texttt{worker-2} assume a liderança.}
+  \end{subfigure}\hfill
+  \begin{subfigure}[t]{0.48\linewidth}\centering
+    \includegraphics[width=\linewidth]{app_falha_barreira}
+    \caption{\texttt{worker-3}: barreira com 2 de 2 workers ativos.}
+  \end{subfigure}
+  \caption{Queda do líder e troca de liderança.}\label{fig:app-falha}
+\end{figure}
+
+\subsection{Encerramento e resultado}
+
+Quando o administrador encerrou o período, cada worker terminou o que faltava na fila e chegou à barreira. Com todos os workers ativos presentes, o novo líder (\texttt{worker-2}) publicou a classificação de cada disciplina e liberou a barreira para os demais terminarem (Figura~\ref{fig:app_resultado}).
+
+O resultado segue a regra do CR: em \texttt{CALC101}, que tem 2 vagas, os alunos 1 (CR 3.8) e 3 (CR 3.2) foram matriculados e o aluno 5 (CR 2.5) ficou na lista de espera; em \texttt{SD101}, com 1 vaga, o aluno 1 ficou com a vaga e o aluno 4 ficou em espera; em \texttt{PROG101}, os três candidatos couberam nas 3 vagas.
+
+\captura[0.75]{app_resultado}{Líder publicando a classificação final após a barreira.}
 
 \FloatBarrier
 
